@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CIMP - Reports</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+   
+    .stats-grid.three { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+    .stat-note { font-size: 0.85rem; margin-top: 4px; }
+
+    
+    .chart-card h2 { display: flex; align-items: center; justify-content: space-between; }
+    .chart-card h2::after {
+      content: '\2197'; width: 30px; height: 30px; display: grid; place-items: center;
+      border: 1px solid var(--line); border-radius: 9px; background: rgba(255, 255, 255, 0.03);
+      color: var(--ink); font-size: 14px; font-weight: 400;
+    }
+  </style>
+</head>
+<body>
+  <div id="nav"></div>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>Reports</h1>
+        <p>How many incidents are reported, how fast they are resolved, and who has the most work.</p>
+      </div>
+      <button type="button" class="btn btn-secondary" id="btn-refresh">Refresh</button>
+    </div>
+
+    <div id="message" class="alert hidden" role="alert"></div>
+
+    <!-- Three number cards -->
+    <section class="stats-grid three">
+      <div class="stat-card stat-info">
+        <div class="stat-label">Average time to resolve</div>
+        <div class="stat-value" id="stat-avg">-</div>
+        <div class="muted stat-note" id="stat-avg-note">No resolved incidents yet.</div>
+      </div>
+      <div class="stat-card stat-resolved">
+        <div class="stat-label">Resolved incidents</div>
+        <div class="stat-value" id="stat-resolved">0</div>
+      </div>
+      <div class="stat-card stat-overdue">
+        <div class="stat-label">Overdue open incidents</div>
+        <div class="stat-value" id="stat-overdue">0</div>
+      </div>
+    </section>
+
+    <!-- Two charts -->
+    <section class="report-grid">
+      <div class="chart-card">
+        <h2>Incidents per week</h2>
+        <div class="chart-box"><canvas id="chart-weekly"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h2>Incidents per month</h2>
+        <div class="chart-box"><canvas id="chart-monthly"></canvas></div>
+      </div>
+    </section>
+
+    <!-- Response times by severity -->
+    <section class="mb">
+      <h2 class="mb">Response times by severity</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Severity</th>
+              <th>Target (SLA)</th>
+              <th>Mean time to acknowledge</th>
+              <th>Mean time to resolve</th>
+              <th>Resolved</th>
+            </tr>
+          </thead>
+          <tbody id="times-body">
+            <tr><td colspan="5" class="empty">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="form-hint">Acknowledge = the first time an incident moved out of New. Resolve = the first time it was set to Resolved or Closed. Both are counted from the day the incident was created. A red time is slower than the target.</p>
+    </section>
+
+    
+    <section>
+      <h2 class="mb">Workload per person</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Person</th>
+              <th>Open</th>
+              <th>Total</th>
+            </tr>
+          </thead>
+          <tbody id="workload-body">
+            <tr><td colspan="3" class="empty">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="form-hint">Open means New or In Progress. Weeks and months are counted by the day the incident was created, in the server's local time.</p>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="app.js"></script>
+  <script src="charts-theme.js"></script>
+  <script>
+    requireLogin();
+    renderNav('reports');
+
+    const $ = (id) => document.getElementById(id);
+    const messageBox = $('message');
+
+    let weeklyChart = null;
+    let monthlyChart = null;
+
+    const C = CimpCharts; 
+    
+    function createCharts() {
+      weeklyChart = new Chart($('chart-weekly'), {
+        type: 'line',
+        data: { labels: [], datasets: [Object.assign({ label: 'Incidents', data: [] }, C.lineDataset('#a78bfa'))] },
+        options: C.lineOptions(),
+        plugins: [C.glowLine, C.hoverLine],
+      });
+      monthlyChart = new Chart($('chart-monthly'), {
+        type: 'line',
+        data: { labels: [], datasets: [Object.assign({ label: 'Incidents', data: [] }, C.lineDataset('#5eead4'))] },
+        options: C.lineOptions(),
+        plugins: [C.glowLine, C.hoverLine],
+      });
+    }
+
+  
+    function formatMinutes(m) {
+      if (m === null || m === undefined) return '-';
+      if (m < 60) return m + ' min';
+      if (m < 1440) return (m / 60).toFixed(1) + ' h';
+      return (m / 1440).toFixed(1) + ' days';
+    }
+
+    function renderTimes(rows) {
+      const body = $('times-body');
+      if (!rows || rows.length === 0) {
+        body.innerHTML = '<tr><td colspan="5" class="empty">No data yet.</td></tr>';
+        return;
+      }
+      body.innerHTML = rows.map((r) => {
+        const targetMin = r.sla_hours * 60;
+        const late = r.avg_resolve_minutes !== null && r.avg_resolve_minutes > targetMin;
+        const ackCell = r.avg_ack_minutes === null
+          ? '<span class="muted">-</span>'
+          : escapeHtml(formatMinutes(r.avg_ack_minutes)) +
+            '<div class="due-text">' + escapeHtml(r.ack_count) + (r.ack_count === 1 ? ' incident' : ' incidents') + '</div>';
+        const resCell = r.avg_resolve_minutes === null
+          ? '<span class="muted">-</span>'
+          : '<span' + (late ? ' style="color: var(--critical); font-weight: 600;"' : '') + '>' + escapeHtml(formatMinutes(r.avg_resolve_minutes)) + '</span>';
+        return '<tr>' +
+          '<td>' + severityBadge(r.severity) + '</td>' +
+          '<td>' + escapeHtml(r.sla_hours) + ' h</td>' +
+          '<td>' + ackCell + '</td>' +
+          '<td>' + resCell + '</td>' +
+          '<td>' + escapeHtml(r.resolved_count) + '</td>' +
+        '</tr>';
+      }).join('');
+    }
+
+    function render(data) {
+      renderTimes(data.response_times);
+
+      if (data.avg_resolve_hours === null || data.avg_resolve_hours === undefined) {
+        $('stat-avg').textContent = '-';
+        $('stat-avg-note').textContent = 'No resolved incidents yet.';
+      } else {
+        $('stat-avg').textContent = Number(data.avg_resolve_hours).toFixed(1) + ' h';
+        const n = data.resolved_total;
+        $('stat-avg-note').textContent = 'Based on ' + n + ' resolved ' + (n === 1 ? 'incident' : 'incidents') + '.';
+      }
+      $('stat-resolved').textContent = data.resolved_total;
+      $('stat-overdue').textContent = data.overdue_open;
+
+      weeklyChart.data.labels = data.weekly.map((r) => r.label);
+      weeklyChart.data.datasets[0].data = data.weekly.map((r) => r.count);
+      weeklyChart.update('none');
+
+      monthlyChart.data.labels = data.monthly.map((r) => r.label);
+      monthlyChart.data.datasets[0].data = data.monthly.map((r) => r.count);
+      monthlyChart.update('none');
+
+      const body = $('workload-body');
+      if (!data.workload || data.workload.length === 0) {
+        body.innerHTML = '<tr><td colspan="3" class="empty">Nobody has been assigned an incident yet.</td></tr>';
+      } else {
+        body.innerHTML = data.workload.map((w) =>
+          '<tr>' +
+            '<td>' + escapeHtml(w.full_name) + '</td>' +
+            '<td>' + escapeHtml(w.open) + '</td>' +
+            '<td>' + escapeHtml(w.total) + '</td>' +
+          '</tr>').join('');
+      }
+    }
+
+    async function loadReports() {
+      const button = $('btn-refresh');
+      button.disabled = true;
+      try {
+        const data = await apiFetch('/reports');
+        clearAlert(messageBox);
+        render(data);
+      } catch (err) {
+        showAlert(messageBox, 'error', err.message);
+        $('workload-body').innerHTML = '<tr><td colspan="3" class="empty">Could not load the report.</td></tr>';
+        $('times-body').innerHTML = '<tr><td colspan="5" class="empty">Could not load the report.</td></tr>';
+      }
+      button.disabled = false;
+    }
+
+    $('btn-refresh').addEventListener('click', loadReports);
+
+    if (typeof Chart === 'undefined') {
+      showAlert(messageBox, 'error',
+        'The chart library could not be loaded. Check your internet connection and refresh the page.');
+    } else {
+      createCharts();
+      loadReports();
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CIMP - Incidents</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+
+    .timeline { list-style: none; margin: 0; padding: 0 0 0 18px; border-left: 2px solid var(--line); }
+    .tl-item { position: relative; padding: 0 0 16px 14px; }
+    .tl-item::before {
+      content: ''; position: absolute; left: -25px; top: 4px; width: 12px; height: 12px;
+      box-sizing: border-box; border-radius: 50%; border: 2px solid var(--bg);
+      background: var(--accent-light);
+    }
+    .tl-created::before { background: var(--low); }
+    .tl-assign::before  { background: var(--medium); }
+    .tl-file::before    { background: var(--high); }
+    .tl-edit::before    { background: var(--muted); }
+    .tl-comment::before { background: var(--accent); }
+    .tl-tag { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent-light); }
+    .tl-time { font-size: 0.8rem; color: var(--muted); margin-left: 6px; }
+    .tl-text { margin-top: 3px; word-break: break-word; }
+    .tl-comment .tl-text { background: var(--surface-2); padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; }
+    .report-link { margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div id="nav"></div>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>Incidents</h1>
+        <p>Click an incident to see its details.</p>
+      </div>
+      <button type="button" class="btn btn-primary" id="btn-new">+ New incident</button>
+    </div>
+
+    <div id="message" class="alert hidden" role="alert"></div>
+
+   
+    <div class="toolbar">
+      <div class="filters">
+        <input type="search" id="f-search" placeholder="Search by title" aria-label="Search by title">
+        <select id="f-severity" aria-label="Filter by severity">
+          <option value="">All severities</option>
+          <option>Low</option><option>Medium</option><option>High</option><option>Critical</option>
+        </select>
+        <select id="f-status" aria-label="Filter by status">
+          <option value="">All statuses</option>
+          <option>New</option><option>In Progress</option><option>Resolved</option><option>Closed</option>
+        </select>
+        <select id="f-category" aria-label="Filter by category">
+          <option value="">All categories</option>
+        </select>
+        <label class="check-inline"><input type="checkbox" id="f-mine"> My incidents</label>
+        <button type="button" class="btn btn-secondary btn-sm" id="f-clear">Clear filters</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-export">Export CSV</button>
+      </div>
+      <span class="muted" id="count"></span>
+    </div>
+
+  
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="sortable" data-sort="id" tabindex="0">ID</th>
+            <th class="sortable" data-sort="title" tabindex="0">Title</th>
+            <th class="sortable" data-sort="category" tabindex="0">Category</th>
+            <th class="sortable" data-sort="severity" tabindex="0">Severity</th>
+            <th class="sortable" data-sort="status" tabindex="0">Status</th>
+            <th class="sortable" data-sort="assignee" tabindex="0">Assigned to</th>
+            <th class="sortable" data-sort="created" tabindex="0">Created</th>
+          </tr>
+        </thead>
+        <tbody id="incident-body">
+          <tr><td colspan="7" class="empty">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+   
+    <div class="pagination hidden" id="pagination">
+      <span class="page-info" id="page-info"></span>
+      <div class="page-buttons">
+        <button type="button" class="btn btn-secondary btn-sm" id="page-prev">Previous</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="page-next">Next</button>
+      </div>
+    </div>
+  </main>
+
+  <div class="overlay" id="overlay"></div>
+
+  <aside class="panel" id="panel-new" aria-label="New incident">
+    <div class="panel-header">
+      <h2>Report a new incident</h2>
+      <button type="button" class="panel-close" data-close aria-label="Close">&times;</button>
+    </div>
+    <div id="new-message" class="alert hidden" role="alert"></div>
+    <form id="new-form" novalidate>
+      <div class="form-group">
+        <label for="n-title">Title</label>
+        <input type="text" id="n-title" maxlength="200" required>
+        <div class="form-hint">3 to 200 characters.</div>
+      </div>
+      <div class="form-group">
+        <label for="n-category">Category</label>
+        <select id="n-category" required>
+          <option value="">Choose a category</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="n-severity">Severity</label>
+        <select id="n-severity">
+          <option value="">Auto (based on the category)</option>
+          <option>Low</option><option>Medium</option><option>High</option><option>Critical</option>
+        </select>
+        <div class="form-hint">High and Critical incidents send an email alert.</div>
+      </div>
+      <div class="form-group">
+        <label for="n-description">Description</label>
+        <textarea id="n-description" maxlength="5000"></textarea>
+        <div class="form-hint">What happened? When? Which systems or people are affected?</div>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary" id="n-submit">Report incident</button>
+        <button type="button" class="btn btn-secondary" data-close>Cancel</button>
+      </div>
+      <p class="form-hint mt">The incident is assigned automatically to the analyst with the fewest open incidents. You can add evidence files after saving.</p>
+    </form>
+  </aside>
+
+ 
+  <aside class="panel" id="panel-detail" aria-label="Incident details">
+    <div id="detail-content"></div>
+  </aside>
+
+  <script src="app.js"></script>
+  <script>
+    requireLogin();
+    renderNav('incidents');
+
+    const me = getUser();
+    const canCreate = hasRole('admin', 'analyst');             
+    const canAssign = hasRole('admin', 'manager');             
+    const canComment = hasRole('admin', 'analyst', 'manager'); 
+    const STATUSES = ['New', 'In Progress', 'Resolved', 'Closed'];
+    const SEVERITY_RANK = { 'Low': 1, 'Medium': 2, 'High': 3, 'Critical': 4 };
+    const STATUS_RANK = { 'New': 1, 'In Progress': 2, 'Resolved': 3, 'Closed': 4 };
+    const ALLOWED_EXT = ['png', 'jpg', 'jpeg', 'pdf', 'txt', 'log', 'csv'];
+    const MAX_BYTES = 5 * 1024 * 1024;
+    const PAGE_SIZE = 20;
+
+    const $ = (id) => document.getElementById(id);
+    const pageMessage = $('message');
+    let usersCache = null;      
+    let currentId = null;       
+    let allRows = [];          
+    let sortKey = null;         
+    let sortDir = 'asc';      
+    let page = 1;               
+
+  
+    if (!canCreate) $('btn-new').classList.add('hidden');
+
+    function openPanel(panel) {
+      $('overlay').classList.add('open');
+      panel.classList.add('open');
+    }
+    function closePanels() {
+      $('overlay').classList.remove('open');
+      $('panel-new').classList.remove('open');
+      $('panel-detail').classList.remove('open');
+      currentId = null;
+    }
+    $('overlay').addEventListener('click', closePanels);
+    document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closePanels));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePanels(); });
+
+   
+    async function loadCategories() {
+      try {
+        const cats = await apiFetch('/categories');
+        const options = cats.map((c) =>
+          '<option value="' + escapeHtml(c.category_id) + '">' + escapeHtml(c.category_name) + '</option>').join('');
+        $('f-category').insertAdjacentHTML('beforeend', options);
+        $('n-category').insertAdjacentHTML('beforeend', options);
+      } catch (err) {
+        showAlert(pageMessage, 'error', err.message);
+      }
+    }
+
+    function overdueBadge(i) {
+      return i.is_overdue ? ' <span class="badge badge-overdue">Overdue</span>' : '';
+    }
+
+   
+    function getView() {
+      let rows = allRows.slice();
+      if ($('f-mine').checked) {
+        rows = rows.filter((i) => i.assigned_to === me.user_id);
+      }
+      if (sortKey) {
+        rows.sort((a, b) => {
+          const x = sortValue(a, sortKey);
+          const y = sortValue(b, sortKey);
+          let result;
+          if (typeof x === 'string') result = x.localeCompare(y);
+          else result = x - y;
+          return sortDir === 'asc' ? result : -result;
+        });
+      }
+      return rows;
+    }
+
+    function sortValue(i, key) {
+      switch (key) {
+        case 'id': return Number(i.incident_id);
+        case 'title': return String(i.title || '').toLowerCase();
+        case 'category': return String(i.category_name || '').toLowerCase();
+        case 'severity': return SEVERITY_RANK[i.severity] || 0;
+        case 'status': return STATUS_RANK[i.status] || 0;
+        case 'assignee': return String(i.assignee_name || '').toLowerCase();
+        case 'created': return new Date(i.created_at).getTime() || 0;
+        default: return 0;
+      }
+    }
+
+   
+    function render() {
+      const rows = getView();
+      const total = rows.length;
+      const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+      if (page > pages) page = pages;
+      if (page < 1) page = 1;
+
+      $('count').textContent = total + (total === 1 ? ' incident' : ' incidents');
+      $('btn-export').disabled = total === 0;
+
+     
+      document.querySelectorAll('th.sortable').forEach((th) => {
+        if (th.dataset.sort === sortKey) {
+          th.setAttribute('aria-sort', sortDir === 'asc' ? 'ascending' : 'descending');
+        } else {
+          th.removeAttribute('aria-sort');
+        }
+      });
+
+      const body = $('incident-body');
+      if (total === 0) {
+        body.innerHTML = '<tr><td colspan="7" class="empty">No incidents found.</td></tr>';
+        $('pagination').classList.add('hidden');
+        return;
+      }
+
+      const start = (page - 1) * PAGE_SIZE;
+      const pageRows = rows.slice(start, start + PAGE_SIZE);
+      body.innerHTML = pageRows.map((i) =>
+        '<tr class="clickable' + (i.is_overdue ? ' overdue' : '') + '" tabindex="0" data-id="' + escapeHtml(i.incident_id) + '">' +
+          '<td>#' + escapeHtml(i.incident_id) + '</td>' +
+          '<td>' + escapeHtml(i.title) + '</td>' +
+          '<td>' + escapeHtml(i.category_name) + '</td>' +
+          '<td>' + severityBadge(i.severity) + '</td>' +
+          '<td>' + statusBadge(i.status) + overdueBadge(i) + '</td>' +
+          '<td>' + (i.assignee_name ? escapeHtml(i.assignee_name) : '<span class="muted">Unassigned</span>') + '</td>' +
+          '<td>' + escapeHtml(formatDate(i.created_at)) +
+            (i.due_at ? '<div class="due-text' + (i.is_overdue ? ' late' : '') + '">Due ' + escapeHtml(formatDate(i.due_at)) + '</div>' : '') +
+          '</td>' +
+        '</tr>').join('');
+
+      $('pagination').classList.remove('hidden');
+      $('page-info').textContent = 'Page ' + page + ' of ' + pages;
+      $('page-prev').disabled = page <= 1;
+      $('page-next').disabled = page >= pages;
+    }
+
+   
+    let listRequest = 0; // so an older, slower answer never replaces a newer one
+    async function loadIncidents() {
+      const myRequest = ++listRequest;
+      const params = new URLSearchParams();
+      if ($('f-severity').value) params.set('severity', $('f-severity').value);
+      if ($('f-status').value) params.set('status', $('f-status').value);
+      if ($('f-category').value) params.set('category_id', $('f-category').value);
+      const q = $('f-search').value.trim();
+      if (q) params.set('q', q);
+      const qs = params.toString();
+
+      try {
+        const rows = await apiFetch('/incidents' + (qs ? '?' + qs : ''));
+        if (myRequest !== listRequest) return;
+        clearAlert(pageMessage);
+        allRows = rows;
+        render();
+      } catch (err) {
+        showAlert(pageMessage, 'error', err.message);
+      }
+    }
+
+   
+    function reloadFromStart() {
+      page = 1;
+      loadIncidents();
+    }
+
+    
+    $('incident-body').addEventListener('click', (e) => {
+      const row = e.target.closest('tr[data-id]');
+      if (row) openDetail(Number(row.dataset.id));
+    });
+    $('incident-body').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const row = e.target.closest('tr[data-id]');
+      if (row) openDetail(Number(row.dataset.id));
+    });
+
+  
+    let searchTimer = null;
+    $('f-search').addEventListener('input', () => {   
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(reloadFromStart, 300);
+    });
+    ['f-severity', 'f-status', 'f-category'].forEach((id) => $(id).addEventListener('change', reloadFromStart));
+    $('f-mine').addEventListener('change', () => {
+      page = 1;
+      render(); 
+    });
+    $('f-clear').addEventListener('click', () => {
+      $('f-search').value = '';
+      $('f-severity').value = '';
+      $('f-status').value = '';
+      $('f-category').value = '';
+      $('f-mine').checked = false;
+      reloadFromStart();
+    });
+
+    
+    function sortBy(key) {
+      if (sortKey === key) {
+        sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        sortKey = key;
+        sortDir = 'asc';
+      }
+      page = 1;
+      render();
+    }
+    document.querySelectorAll('th.sortable').forEach((th) => {
+      th.addEventListener('click', () => sortBy(th.dataset.sort));
+      th.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') sortBy(th.dataset.sort);
+      });
+    });
+
+   
+    $('page-prev').addEventListener('click', () => { page--; render(); });
+    $('page-next').addEventListener('click', () => { page++; render(); });
+
+    
+    $('btn-export').addEventListener('click', () => {
+      const rows = getView();
+      if (rows.length === 0) {
+        showAlert(pageMessage, 'info', 'There are no incidents to export.');
+        return;
+      }
+      const data = [['ID', 'Title', 'Category', 'Severity', 'Status', 'Assigned to', 'Reported by', 'Created', 'Due', 'Overdue']];
+      rows.forEach((i) => {
+        data.push([
+          i.incident_id,
+          i.title,
+          i.category_name,
+          i.severity,
+          i.status,
+          i.assignee_name || '',
+          i.reporter_name || '',
+          formatDate(i.created_at),
+          formatDate(i.due_at),
+          i.is_overdue ? 'Yes' : 'No',
+        ]);
+      });
+      downloadCsv('incidents.csv', data);
+    });
+
+   
+    $('btn-new').addEventListener('click', () => {
+      $('new-form').reset();
+      clearAlert($('new-message'));
+      $('panel-detail').classList.remove('open');
+      openPanel($('panel-new'));
+      $('n-title').focus();
+    });
+
+    $('new-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const box = $('new-message');
+      clearAlert(box);
+
+      const title = $('n-title').value.trim();
+      const category_id = $('n-category').value;
+      const severity = $('n-severity').value;
+      const description = $('n-description').value.trim();
+
+      if (title.length < 3 || title.length > 200) {
+        showAlert(box, 'error', 'Title must be 3 to 200 characters.');
+        return;
+      }
+      if (!category_id) {
+        showAlert(box, 'error', 'Please choose a category.');
+        return;
+      }
+      if (description.length > 5000) {
+        showAlert(box, 'error', 'Description is too long (max 5000 characters).');
+        return;
+      }
+
+      const body = { title, description, category_id: Number(category_id) };
+      if (severity) body.severity = severity; // leave it out to let the server choose
+
+      const button = $('n-submit');
+      button.disabled = true;
+      button.textContent = 'Saving...';
+      try {
+        const created = await apiFetch('/incidents', { method: 'POST', body });
+        $('new-form').reset();
+        $('panel-new').classList.remove('open');
+        loadIncidents();
+        await openDetail(created.incident_id, 'Incident reported. You can now add evidence files.');
+      } catch (err) {
+        showAlert(box, 'error', err.message);
+      }
+      button.disabled = false;
+      button.textContent = 'Report incident';
+    });
+
+    
+    async function ensureUsers() {
+      if (!canAssign) return [];
+      if (!usersCache) usersCache = await apiFetch('/users');
+      return usersCache;
+    }
+
+    async function openDetail(id, notice) {
+      currentId = id;
+      $('panel-new').classList.remove('open');
+      $('detail-content').innerHTML = '<p class="empty">Loading...</p>';
+      openPanel($('panel-detail'));
+      try {
+        const [inc, users] = await Promise.all([apiFetch('/incidents/' + id), ensureUsers()]);
+        if (currentId !== id) return; // the panel was closed or changed meanwhile
+        renderDetail(inc, users, notice);
+      } catch (err) {
+        $('detail-content').innerHTML =
+          '<div class="panel-header"><h2>Incident</h2>' +
+          '<button type="button" class="panel-close" id="detail-close-err" aria-label="Close">&times;</button></div>' +
+          '<div class="alert alert-error">' + escapeHtml(err.message) + '</div>';
+        $('detail-close-err').addEventListener('click', closePanels);
+      }
+    }
+
+    /* ---------------- Timeline (history + comments in one list, oldest first) ---------------- */
+    function eventType(action) {
+      if (action.indexOf('Incident created') === 0) return 'created';
+      if (action.indexOf('Status changed') === 0) return 'status';
+      if (action.indexOf('Assigned') === 0 || action.indexOf('Auto-assigned') === 0 || action === 'Incident unassigned') return 'assign';
+      if (action.indexOf('Attachment uploaded') === 0) return 'file';
+      if (action.indexOf('Title changed') === 0 || action === 'Description edited') return 'edit';
+      return 'other';
+    }
+    const TIMELINE_LABELS = { created: 'Created', status: 'Status', assign: 'Assignment', file: 'Evidence', edit: 'Edit', comment: 'Comment', other: 'Event' };
+
+    function buildTimeline(inc) {
+      const events = [];
+      
+      (inc.history || []).slice().reverse().forEach((h) => {
+        if (h.action === 'Comment added') return;
+        events.push({ time: h.timestamp, who: h.performer_name, text: h.action, type: eventType(h.action) });
+      });
+      (inc.comments || []).forEach((c) => {
+        events.push({ time: c.created_at, who: c.author_name + ' (' + c.author_role + ')', text: c.body, type: 'comment' });
+      });
+      events.sort((a, b) => new Date(a.time) - new Date(b.time));
+
+      if (events.length === 0) return '<p class="muted">No activity yet.</p>';
+      return '<ol class="timeline">' + events.map((e) =>
+        '<li class="tl-item tl-' + e.type + '">' +
+          '<div><span class="tl-tag">' + TIMELINE_LABELS[e.type] + '</span>' +
+          '<span class="tl-time">' + escapeHtml(e.who) + ' &middot; ' + escapeHtml(formatDate(e.time)) + '</span></div>' +
+          '<div class="tl-text">' + escapeHtml(e.text) + '</div>' +
+        '</li>').join('') + '</ol>';
+    }
+
+    function renderDetail(inc, users, notice) {
+      // Who may change what (the server checks this too)
+      const canStatus = hasRole('admin', 'manager') || (me.role === 'analyst' && inc.assigned_to === me.user_id);
+      const canEdit = hasRole('admin', 'manager') ||
+        (me.role === 'analyst' && (inc.assigned_to === me.user_id || inc.reported_by === me.user_id));
+
+      // ---- Status + assignee controls ----
+      let controls = '';
+      if (canStatus) {
+        controls +=
+          '<div class="form-group"><label for="d-status">Status</label><select id="d-status">' +
+          STATUSES.map((s) => '<option' + (s === inc.status ? ' selected' : '') + '>' + escapeHtml(s) + '</option>').join('') +
+          '</select></div>';
+      }
+      if (canAssign) {
+        controls +=
+          '<div class="form-group"><label for="d-assignee">Assigned to</label><select id="d-assignee">' +
+          '<option value="">Unassigned</option>' +
+          users.filter((u) => u.role !== 'compliance' || u.user_id === inc.assigned_to).map((u) =>
+            '<option value="' + escapeHtml(u.user_id) + '"' + (u.user_id === inc.assigned_to ? ' selected' : '') + '>' +
+            escapeHtml(u.full_name) + ' (' + escapeHtml(u.role) + ')</option>').join('') +
+          '</select></div>';
+      }
+      if (canStatus || canAssign) {
+        controls += '<div class="form-actions"><button type="button" class="btn btn-primary btn-sm" id="d-save">Save changes</button></div>';
+      }
+
+      // ---- Attachments ----
+      const files = inc.attachments.length
+        ? '<ul class="attachment-list">' + inc.attachments.map((a) =>
+            '<li><a href="#" class="file-link" data-file="' + escapeHtml(a.attachment_id) + '">' + escapeHtml(a.file_name) + '</a>' +
+            ' <span class="muted">uploaded by ' + escapeHtml(a.uploader_name) + '</span></li>').join('') + '</ul>'
+        : '<p class="muted">No files yet.</p>';
+
+      const uploadForm = canCreate
+        ? '<div class="form-group mt"><label for="d-file">Add evidence file</label>' +
+          '<input type="file" id="d-file" accept=".png,.jpg,.jpeg,.pdf,.txt,.log,.csv">' +
+          '<div class="form-hint">png, jpg, pdf, txt, log or csv. Max 5 MB.</div></div>' +
+          '<button type="button" class="btn btn-secondary btn-sm" id="d-upload">Upload file</button>'
+        : '';
+
+      // ---- Edit title / description ----
+      const editSection = canEdit
+        ? '<div class="panel-section"><h3>Edit details</h3>' +
+            '<div class="form-group"><label for="d-title">Title</label>' +
+              '<input type="text" id="d-title" maxlength="200" value="' + escapeHtml(inc.title) + '"></div>' +
+            '<div class="form-group"><label for="d-desc">Description</label>' +
+              '<textarea id="d-desc" maxlength="5000">' + escapeHtml(inc.description || '') + '</textarea></div>' +
+            '<div class="form-actions"><button type="button" class="btn btn-primary btn-sm" id="d-edit-save">Save details</button></div>' +
+          '</div>'
+        : '';
+
+      // ---- Comment form (the comments themselves are shown in the timeline) ----
+      const commentForm = canComment
+        ? '<div class="comment-form">' +
+            '<label for="d-comment">Add a comment</label>' +
+            '<textarea id="d-comment" maxlength="2000"></textarea>' +
+            '<div class="form-hint">1 to 2000 characters. Comments cannot be edited later.</div>' +
+            '<div class="form-actions"><button type="button" class="btn btn-primary btn-sm" id="d-comment-btn">Send comment</button></div>' +
+          '</div>'
+        : '';
+
+      $('detail-content').innerHTML =
+        '<div class="panel-header">' +
+          '<div><h2>#' + escapeHtml(inc.incident_id) + ' ' + escapeHtml(inc.title) + '</h2>' +
+          severityBadge(inc.severity) + ' ' + statusBadge(inc.status) + overdueBadge(inc) +
+          '<div class="report-link"><a class="btn btn-secondary btn-sm" href="incident-report.html?id=' + escapeHtml(inc.incident_id) +
+            '" target="_blank" rel="noopener">Printable report</a></div></div>' +
+          '<button type="button" class="panel-close" id="detail-close" aria-label="Close">&times;</button>' +
+        '</div>' +
+        '<div id="d-message" class="alert hidden" role="alert"></div>' +
+        '<div class="detail-grid">' +
+          '<div class="detail-item"><div class="detail-label">Category</div>' + escapeHtml(inc.category_name) + '</div>' +
+          '<div class="detail-item"><div class="detail-label">Reported by</div>' + escapeHtml(inc.reporter_name) + '</div>' +
+          '<div class="detail-item"><div class="detail-label">Assigned to</div>' + (inc.assignee_name ? escapeHtml(inc.assignee_name) : 'Unassigned') + '</div>' +
+          '<div class="detail-item"><div class="detail-label">Created</div>' + escapeHtml(formatDate(inc.created_at)) + '</div>' +
+          '<div class="detail-item"><div class="detail-label">Due</div>' + (inc.due_at ? escapeHtml(formatDate(inc.due_at)) : '-') + '</div>' +
+          '<div class="detail-item"><div class="detail-label">Last updated</div>' + escapeHtml(formatDate(inc.updated_at)) + '</div>' +
+        '</div>' +
+        '<div class="detail-label">Description</div>' +
+        '<div class="detail-description">' + (inc.description ? escapeHtml(inc.description) : '<span class="muted">No description.</span>') + '</div>' +
+        (controls ? '<div class="panel-section"><h3>Update</h3>' + controls + '</div>' : '') +
+        editSection +
+        '<div class="panel-section"><h3>Evidence files</h3>' + files + uploadForm + '</div>' +
+        (commentForm ? '<div class="panel-section"><h3>Comments</h3>' + commentForm + '</div>' : '') +
+        '<div class="panel-section"><h3>Timeline</h3>' + buildTimeline(inc) + '</div>';
+
+      const box = $('d-message');
+      if (notice) showAlert(box, 'success', notice);
+
+      $('detail-close').addEventListener('click', closePanels);
+
+      // Save status / assignee (send only what changed)
+      if ($('d-save')) {
+        $('d-save').addEventListener('click', async () => {
+          clearAlert(box);
+          const body = {};
+          if ($('d-status') && $('d-status').value !== inc.status) body.status = $('d-status').value;
+          if ($('d-assignee')) {
+            const chosen = $('d-assignee').value === '' ? null : Number($('d-assignee').value);
+            if (chosen !== inc.assigned_to) body.assigned_to = chosen;
+          }
+          if (Object.keys(body).length === 0) {
+            showAlert(box, 'info', 'Nothing was changed.');
+            return;
+          }
+          $('d-save').disabled = true;
+          try {
+            await apiFetch('/incidents/' + inc.incident_id, { method: 'PATCH', body });
+            loadIncidents();
+            await openDetail(inc.incident_id, 'Changes saved.');
+          } catch (err) {
+            showAlert(box, 'error', err.message);
+            $('d-save').disabled = false;
+          }
+        });
+      }
+
+      // Open an evidence file (login required: the server gives a 60-second link)
+      document.querySelectorAll('a.file-link').forEach((link) => {
+        link.addEventListener('click', async (e) => {
+          e.preventDefault();
+          clearAlert(box);
+          try {
+            const result = await apiFetch('/attachments/' + link.dataset.file + '/link');
+            const tab = window.open(result.url, '_blank');
+            if (tab) tab.opener = null;
+            else showAlert(box, 'info', 'Your browser blocked the new tab. Allow pop-ups for this site and click the file again.');
+          } catch (err) {
+            showAlert(box, 'error', err.message);
+          }
+        });
+      });
+
+      // Save the edited title / description (send only what changed)
+      if ($('d-edit-save')) {
+        $('d-edit-save').addEventListener('click', async () => {
+          clearAlert(box);
+          const title = $('d-title').value.trim();
+          const description = $('d-desc').value.trim();
+          if (title.length < 3 || title.length > 200) {
+            showAlert(box, 'error', 'Title must be 3 to 200 characters.');
+            return;
+          }
+          if (description.length > 5000) {
+            showAlert(box, 'error', 'Description is too long (max 5000 characters).');
+            return;
+          }
+          const body = {};
+          if (title !== inc.title) body.title = title;
+          if (description !== (inc.description || '')) body.description = description;
+          if (Object.keys(body).length === 0) {
+            showAlert(box, 'info', 'Nothing was changed.');
+            return;
+          }
+          $('d-edit-save').disabled = true;
+          try {
+            await apiFetch('/incidents/' + inc.incident_id, { method: 'PATCH', body });
+            loadIncidents();
+            await openDetail(inc.incident_id, 'Details saved.');
+          } catch (err) {
+            showAlert(box, 'error', err.message);
+            $('d-edit-save').disabled = false;
+          }
+        });
+      }
+
+      // Upload an evidence file
+      if ($('d-upload')) {
+        $('d-upload').addEventListener('click', async () => {
+          clearAlert(box);
+          const file = $('d-file').files[0];
+          if (!file) { showAlert(box, 'error', 'Please choose a file first.'); return; }
+          const ext = file.name.split('.').pop().toLowerCase();
+          if (!ALLOWED_EXT.includes(ext)) {
+            showAlert(box, 'error', 'File type not allowed. Use png, jpg, pdf, txt, log or csv.');
+            return;
+          }
+          if (file.size > MAX_BYTES) { showAlert(box, 'error', 'File is too large (max 5 MB).'); return; }
+
+          const form = new FormData();
+          form.append('file', file); // the server expects the field name "file"
+          $('d-upload').disabled = true;
+          $('d-upload').textContent = 'Uploading...';
+          try {
+            await apiFetch('/incidents/' + inc.incident_id + '/attachments', { method: 'POST', body: form });
+            await openDetail(inc.incident_id, 'File uploaded.');
+          } catch (err) {
+            showAlert(box, 'error', err.message);
+            $('d-upload').disabled = false;
+            $('d-upload').textContent = 'Upload file';
+          }
+        });
+      }
+
+      // Send a comment
+      if ($('d-comment-btn')) {
+        $('d-comment-btn').addEventListener('click', async () => {
+          clearAlert(box);
+          const text = $('d-comment').value.trim();
+          if (text.length < 1 || text.length > 2000) {
+            showAlert(box, 'error', 'A comment must be 1 to 2000 characters.');
+            return;
+          }
+          $('d-comment-btn').disabled = true;
+          $('d-comment-btn').textContent = 'Sending...';
+          try {
+            await apiFetch('/incidents/' + inc.incident_id + '/comments', { method: 'POST', body: { body: text } });
+            await openDetail(inc.incident_id, 'Comment added.'); // reloads comments and history
+          } catch (err) {
+            showAlert(box, 'error', err.message);
+            $('d-comment-btn').disabled = false;
+            $('d-comment-btn').textContent = 'Send comment';
+          }
+        });
+      }
+    }
+
+    /* ---------------- Start ---------------- */
+    loadCategories();
+    loadIncidents();
+  </script>
+</body>
+</html>

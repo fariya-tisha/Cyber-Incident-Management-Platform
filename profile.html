@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CIMP - Profile</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="nav"></div>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>Profile</h1>
+        <p>See your account details and change your password.</p>
+      </div>
+    </div>
+
+    <div id="message" class="alert hidden" role="alert"></div>
+
+    <section class="profile-grid">
+      <!-- Card 1: your details -->
+      <div class="card">
+        <h2>Your details</h2>
+        <div class="detail-grid">
+          <div class="detail-item">
+            <div class="detail-label">Full name</div>
+            <div id="profile-name">-</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-label">Email</div>
+            <div id="profile-email">-</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-label">Role</div>
+            <div id="profile-role">-</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 2: change password -->
+      <div class="card">
+        <h2>Change password</h2>
+        <div id="pw-message" class="alert hidden" role="alert"></div>
+        <form id="pw-form" novalidate>
+          <div class="form-group">
+            <label for="pw-current">Current password</label>
+            <input type="password" id="pw-current" autocomplete="current-password" maxlength="72" required>
+          </div>
+          <div class="form-group">
+            <label for="pw-new">New password</label>
+            <input type="password" id="pw-new" autocomplete="new-password" maxlength="72" required>
+            <div class="form-hint">8 to 72 characters.</div>
+          </div>
+          <div class="form-group">
+            <label for="pw-confirm">Confirm new password</label>
+            <input type="password" id="pw-confirm" autocomplete="new-password" maxlength="72" required>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="pw-btn">Change password</button>
+          </div>
+        </form>
+        <p class="form-hint mt">Tip: choose a strong password that you do not use anywhere else. If you are using the default admin account, change its password now.</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+  <script>
+    requireLogin();
+    renderNav('profile');
+
+    const $ = (id) => document.getElementById(id);
+
+    
+    function showDetails(user) {
+      if (!user) return;
+      $('profile-name').textContent = user.full_name;
+      $('profile-email').textContent = user.email;
+      $('profile-role').innerHTML = '<span class="badge badge-new">' + escapeHtml(user.role) + '</span>';
+    }
+
+    showDetails(getUser());
+
+    
+    refreshUser()
+      .then((user) => {
+        showDetails(user);
+        renderNav('profile'); 
+      })
+      .catch((err) => {
+        showAlert($('message'), 'error', err.message);
+      });
+
+    
+    $('pw-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const box = $('pw-message');
+      clearAlert(box);
+
+      const current = $('pw-current').value;
+      const next = $('pw-new').value;
+      const confirm = $('pw-confirm').value;
+
+      
+      if (!current) {
+        showAlert(box, 'error', 'Please enter your current password.');
+        return;
+      }
+      if (next.length < 8 || next.length > 72) {
+        showAlert(box, 'error', 'The new password must be 8 to 72 characters.');
+        return;
+      }
+      if (next !== confirm) {
+        showAlert(box, 'error', 'The new password and the confirmation do not match.');
+        return;
+      }
+      if (next === current) {
+        showAlert(box, 'error', 'The new password must be different from the current one.');
+        return;
+      }
+
+      const button = $('pw-btn');
+      button.disabled = true;
+      button.textContent = 'Saving...';
+      try {
+        const result = await apiFetch('/auth/password', {
+          method: 'PATCH',
+          body: { current_password: current, new_password: next },
+        });
+        $('pw-current').value = '';
+        $('pw-new').value = '';
+        $('pw-confirm').value = '';
+        showAlert(box, 'success', (result && result.message) || 'Password changed.');
+      } catch (err) {
+       
+        showAlert(box, 'error', err.message);
+      }
+      button.disabled = false;
+      button.textContent = 'Change password';
+    });
+  </script>
+</body>
+</html>

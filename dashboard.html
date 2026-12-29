@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CIMP - Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+   
+    .chart-card h2 { display: flex; align-items: center; justify-content: space-between; }
+    .chart-card h2::after {
+      content: '\2197'; width: 30px; height: 30px; display: grid; place-items: center;
+      border: 1px solid var(--line); border-radius: 9px; background: rgba(255, 255, 255, 0.03);
+      color: var(--ink); font-size: 14px; font-weight: 400;
+    }
+  </style>
+</head>
+<body>
+  <div id="nav"></div>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>Dashboard</h1>
+        <p>Live overview of all incidents. Updates every 5 seconds.</p>
+      </div>
+      <span class="muted" id="last-updated"></span>
+    </div>
+
+    <div id="message" class="alert hidden" role="alert"></div>
+
+    <!-- Four number cards -->
+    <section class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">Total incidents</div>
+        <div class="stat-value" id="stat-total">0</div>
+      </div>
+      <div class="stat-card stat-open">
+        <div class="stat-label">Open (New + In Progress)</div>
+        <div class="stat-value" id="stat-open">0</div>
+      </div>
+      <div class="stat-card stat-critical">
+        <div class="stat-label">Critical</div>
+        <div class="stat-value" id="stat-critical">0</div>
+      </div>
+      <div class="stat-card stat-resolved">
+        <div class="stat-label">Resolved (Resolved + Closed)</div>
+        <div class="stat-value" id="stat-resolved">0</div>
+      </div>
+    </section>
+
+   
+    <section class="chart-grid">
+      <div class="chart-card">
+        <h2>By severity</h2>
+        <div class="chart-box"><canvas id="chart-severity"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h2>By status</h2>
+        <div class="chart-box"><canvas id="chart-status"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h2>By category</h2>
+        <div class="chart-box"><canvas id="chart-category"></canvas></div>
+      </div>
+    </section>
+
+    
+    <section>
+      <div class="flex-between mb">
+        <h2>Recent incidents</h2>
+        <a class="btn btn-secondary btn-sm" href="incidents.html">View all incidents</a>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Title</th>
+              <th>Category</th>
+              <th>Severity</th>
+              <th>Status</th>
+              <th>Assigned to</th>
+              <th>Created</th>
+            </tr>
+          </thead>
+          <tbody id="recent-body">
+            <tr><td colspan="7" class="empty">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="app.js"></script>
+  <script src="charts-theme.js"></script>
+  <script>
+    requireLogin();
+    renderNav('dashboard');
+
+    const messageBox = document.getElementById('message');
+
+    const C = CimpCharts; 
+
+    // Colours (match the badges in style.css)
+    const SEVERITY_COLORS = ['#5eead4', '#fbbf24', '#fb923c', '#f87171']; 
+    const STATUS_COLORS = ['#60a5fa', '#a78bfa', '#5eead4', '#8f8aa9'];   
+    const CATEGORY_COLOR = '#a78bfa';
+
+    let severityChart = null;
+    let statusChart = null;
+    let categoryChart = null;
+
+   
+    function createCharts() {
+      
+      severityChart = new Chart(document.getElementById('chart-severity'), {
+        type: 'doughnut',
+        data: {
+          labels: ['Low', 'Medium', 'High', 'Critical'],
+          datasets: [{
+            data: [0, 0, 0, 0], backgroundColor: SEVERITY_COLORS,
+            borderWidth: 0, spacing: 4, borderRadius: 8, hoverOffset: 4,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          rotation: -90,
+          circumference: 180,
+          cutout: '74%',
+          plugins: {
+            legend: { position: 'bottom', labels: { boxWidth: 8, padding: 16 } },
+            gaugeCenter: { label: 'incidents' },
+          },
+        },
+        plugins: [C.gaugeCenter],
+      });
+
+      
+      statusChart = new Chart(document.getElementById('chart-status'), {
+        type: 'bar',
+        data: {
+          labels: ['New', 'In Progress', 'Resolved', 'Closed'],
+          datasets: [{
+            label: 'Incidents', data: [0, 0, 0, 0],
+            backgroundColor: C.barGradient(STATUS_COLORS, false),
+            borderRadius: 10, borderSkipped: false, maxBarThickness: 56,
+          }],
+        },
+        options: C.barOptions(false),
+        plugins: [C.valueLabels],
+      });
+
+      
+      categoryChart = new Chart(document.getElementById('chart-category'), {
+        type: 'bar',
+        data: {
+          labels: [],
+          datasets: [{
+            label: 'Incidents', data: [],
+            backgroundColor: C.barGradient(CATEGORY_COLOR, true),
+            borderRadius: 8, borderSkipped: false, maxBarThickness: 18,
+          }],
+        },
+        options: C.barOptions(true),
+        plugins: [C.valueLabels],
+      });
+    }
+
+    
+    function render(data) {
+      document.getElementById('stat-total').textContent = data.totals.total;
+      document.getElementById('stat-open').textContent = data.totals.open;
+      document.getElementById('stat-critical').textContent = data.totals.critical;
+      document.getElementById('stat-resolved').textContent = data.totals.resolved;
+
+      severityChart.data.datasets[0].data = data.by_severity.map((r) => r.count);
+      severityChart.update('none'); 
+
+      statusChart.data.datasets[0].data = data.by_status.map((r) => r.count);
+      statusChart.update('none');
+
+      categoryChart.data.labels = data.by_category.map((r) => r.category_name);
+      categoryChart.data.datasets[0].data = data.by_category.map((r) => r.count);
+      categoryChart.update('none');
+
+      const body = document.getElementById('recent-body');
+      if (data.recent.length === 0) {
+        body.innerHTML = '<tr><td colspan="7" class="empty">No incidents yet.</td></tr>';
+      } else {
+        body.innerHTML = data.recent.map((i) =>
+          '<tr>' +
+            '<td>#' + escapeHtml(i.incident_id) + '</td>' +
+            '<td>' + escapeHtml(i.title) + '</td>' +
+            '<td>' + escapeHtml(i.category_name) + '</td>' +
+            '<td>' + severityBadge(i.severity) + '</td>' +
+            '<td>' + statusBadge(i.status) + '</td>' +
+            '<td>' + (i.assignee_name ? escapeHtml(i.assignee_name) : '<span class="muted">Unassigned</span>') + '</td>' +
+            '<td>' + escapeHtml(formatDate(i.created_at)) + '</td>' +
+          '</tr>'
+        ).join('');
+      }
+
+      document.getElementById('last-updated').textContent =
+        'Last updated: ' + new Date().toLocaleTimeString();
+    }
+
+    let loading = false;
+    async function loadDashboard() {
+      if (loading || document.hidden) return; 
+      loading = true;
+      try {
+        const data = await apiFetch('/dashboard');
+        clearAlert(messageBox);
+        render(data);
+      } catch (err) {
+        showAlert(messageBox, 'error', err.message);
+      }
+      loading = false;
+    }
+
+    if (typeof Chart === 'undefined') {
+      showAlert(messageBox, 'error',
+        'The chart library could not be loaded. Check your internet connection and refresh the page.');
+    } else {
+      createCharts();
+      loadDashboard();
+      setInterval(loadDashboard, 5000); 
+     
+      document.addEventListener('visibilitychange', loadDashboard);
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CIMP - Admin</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="nav"></div>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>Admin</h1>
+        <p id="page-subtitle">Manage users and review the audit log.</p>
+      </div>
+    </div>
+
+    <!-- SECTION 1: Users (admin only) -->
+    <section id="users-section" class="mb hidden">
+      <div class="flex-between mb">
+        <h2>Users and roles</h2>
+        <button type="button" class="btn btn-secondary btn-sm" id="users-refresh">Refresh</button>
+      </div>
+      <div id="users-message" class="alert hidden" role="alert"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Email</th>
+              <th>Current role</th>
+              <th>Change role</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="users-body">
+            <tr><td colspan="5" class="empty">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="form-hint">You cannot change your own role. New accounts start as analyst.</p>
+    </section>
+
+    <!-- SECTION 2: Audit logs (admin and compliance) -->
+    <section id="logs-section">
+      <div class="flex-between mb">
+        <h2>Audit logs</h2>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="log-export" disabled>Export CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="log-refresh">Refresh</button>
+        </div>
+      </div>
+      <div id="logs-message" class="alert hidden" role="alert"></div>
+      <div class="toolbar">
+        <div class="filters">
+          <input type="search" id="log-filter" placeholder="Filter by person, incident or action" aria-label="Filter audit logs">
+        </div>
+        <span class="muted" id="log-count"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Performed by</th>
+              <th>Incident</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="log-body">
+            <tr><td colspan="4" class="empty">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="form-hint">Shows the latest 500 entries, newest first.</p>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+  <script>
+    const me = requireLogin();
+    // Only admin and compliance may be here (the server checks this too)
+    if (me && !hasRole('admin', 'compliance')) {
+      window.location.href = 'dashboard.html';
+    }
+    renderNav('admin');
+
+    const $ = (id) => document.getElementById(id);
+    const isAdmin = hasRole('admin');
+    const ROLES = ['admin', 'analyst', 'manager', 'compliance'];
+
+    let allLogs = []; // loaded audit rows (the filter works on these)
+
+    /* ================= USERS (admin only) ================= */
+    async function loadUsers() {
+      const box = $('users-message');
+      try {
+        const users = await apiFetch('/users');
+        const body = $('users-body');
+        if (users.length === 0) {
+          body.innerHTML = '<tr><td colspan="5" class="empty">No users found.</td></tr>';
+          return;
+        }
+        body.innerHTML = users.map((u) => {
+          const isMe = u.user_id === me.user_id;
+          const options = ROLES.map((r) =>
+            '<option value="' + escapeHtml(r) + '"' + (r === u.role ? ' selected' : '') + '>' + escapeHtml(r) + '</option>'
+          ).join('');
+          return '<tr>' +
+            '<td>' + escapeHtml(u.full_name) + (isMe ? ' <span class="muted">(you)</span>' : '') + '</td>' +
+            '<td>' + escapeHtml(u.email) + '</td>' +
+            '<td><span class="badge badge-new">' + escapeHtml(u.role) + '</span></td>' +
+            '<td><select data-role-for="' + escapeHtml(u.user_id) + '" data-current="' + escapeHtml(u.role) + '"' +
+              ' aria-label="Role for ' + escapeHtml(u.full_name) + '"' + (isMe ? ' disabled' : '') + '>' + options + '</select></td>' +
+            '<td class="text-right"><button type="button" class="btn btn-primary btn-sm" data-save="' + escapeHtml(u.user_id) + '"' +
+              (isMe ? ' disabled' : '') + '>Save</button></td>' +
+          '</tr>';
+        }).join('');
+      } catch (err) {
+        showAlert(box, 'error', err.message);
+      }
+    }
+
+    // One click handler for all Save buttons
+    $('users-body').addEventListener('click', async (e) => {
+      const button = e.target.closest('button[data-save]');
+      if (!button) return;
+
+      const box = $('users-message');
+      clearAlert(box);
+      const userId = button.dataset.save;
+      const select = document.querySelector('select[data-role-for="' + userId + '"]');
+      if (!select) return;
+
+      if (select.value === select.dataset.current) {
+        showAlert(box, 'info', 'The role was not changed.');
+        return;
+      }
+
+      button.disabled = true;
+      button.textContent = 'Saving...';
+      try {
+        const result = await apiFetch('/users/' + userId + '/role', {
+          method: 'PATCH',
+          body: { role_name: select.value },
+        });
+        showAlert(box, 'success', 'Role updated to ' + result.role + '.');
+        await loadUsers();
+        loadLogs(); // the change was written to the audit log
+      } catch (err) {
+        showAlert(box, 'error', err.message);
+        button.disabled = false;
+        button.textContent = 'Save';
+      }
+    });
+
+    $('users-refresh').addEventListener('click', () => {
+      clearAlert($('users-message'));
+      loadUsers();
+    });
+
+    /* ================= AUDIT LOGS ================= */
+    function incidentText(log) {
+      if (!log.incident_id) return '';
+      return '#' + log.incident_id + (log.incident_title ? ' ' + log.incident_title : '');
+    }
+
+    // Rows that match the text in the filter box (used by the table and the CSV export)
+    function getFilteredLogs() {
+      const term = $('log-filter').value.trim().toLowerCase();
+      return term
+        ? allLogs.filter((l) =>
+            (l.performer_name + ' ' + incidentText(l) + ' ' + l.action + ' ' + formatDate(l.timestamp))
+              .toLowerCase().includes(term))
+        : allLogs;
+    }
+
+    function renderLogs() {
+      const rows = getFilteredLogs();
+
+      $('log-count').textContent = rows.length + (rows.length === 1 ? ' entry' : ' entries');
+      $('log-export').disabled = rows.length === 0;
+
+      const body = $('log-body');
+      if (rows.length === 0) {
+        body.innerHTML = '<tr><td colspan="4" class="empty">' +
+          (allLogs.length === 0 ? 'No log entries yet.' : 'No entries match your filter.') + '</td></tr>';
+        return;
+      }
+      body.innerHTML = rows.map((l) =>
+        '<tr>' +
+          '<td>' + escapeHtml(formatDate(l.timestamp)) + '</td>' +
+          '<td>' + escapeHtml(l.performer_name) + '</td>' +
+          '<td>' + (l.incident_id ? escapeHtml(incidentText(l)) : '<span class="muted">-</span>') + '</td>' +
+          '<td>' + escapeHtml(l.action) + '</td>' +
+        '</tr>'
+      ).join('');
+    }
+
+    async function loadLogs() {
+      const box = $('logs-message');
+      try {
+        allLogs = await apiFetch('/audit-logs');
+        clearAlert(box);
+        renderLogs();
+      } catch (err) {
+        showAlert(box, 'error', err.message);
+      }
+    }
+
+    $('log-filter').addEventListener('input', renderLogs);
+    $('log-refresh').addEventListener('click', loadLogs);
+
+   
+    $('log-export').addEventListener('click', () => {
+      const rows = getFilteredLogs();
+      if (rows.length === 0) {
+        showAlert($('logs-message'), 'info', 'There are no log entries to export.');
+        return;
+      }
+      const data = [['Time', 'Performed by', 'Incident', 'Action']];
+      rows.forEach((l) => {
+        data.push([formatDate(l.timestamp), l.performer_name, incidentText(l), l.action]);
+      });
+      downloadCsv('audit-log.csv', data);
+    });
+
+   
+    if (isAdmin) {
+      $('users-section').classList.remove('hidden');
+      loadUsers();
+    } else {
+      $('page-subtitle').textContent = 'Review the audit log.';
+    }
+    if (hasRole('admin', 'compliance')) loadLogs();
+  </script>
+</body>
+</html>

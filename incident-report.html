@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CIMP - Incident report</title>
+
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: #eceaf3; color: #111827;
+      font-family: "Inter", "Segoe UI", system-ui, sans-serif; font-size: 14px; line-height: 1.5;
+    }
+    .toolbar {
+      max-width: 860px; margin: 16px auto 0; padding: 0 16px;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .toolbar a { color: #4c1d95; text-decoration: none; font-weight: 600; }
+    .toolbar button {
+      background: #7c3aed; color: #fff; border: 0; border-radius: 8px; padding: 9px 16px;
+      font: inherit; font-weight: 600; cursor: pointer;
+    }
+    .toolbar button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .sheet {
+      max-width: 860px; margin: 16px auto 32px; background: #fff; padding: 36px 40px;
+      border-radius: 10px; box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
+    }
+    .brand { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #6d28d9; }
+    h1 { font-size: 22px; margin: 6px 0 4px; word-break: break-word; }
+    h2 {
+      font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; color: #374151;
+      margin: 26px 0 8px; padding-bottom: 4px; border-bottom: 1px solid #d1d5db;
+    }
+    .sub { color: #6b7280; margin: 0 0 14px; }
+    table { width: 100%; border-collapse: collapse; }
+    .meta td { padding: 6px 8px; border: 1px solid #e5e7eb; vertical-align: top; }
+    .meta td.k { width: 18%; background: #f3f4f6; font-weight: 600; color: #374151; }
+    .grid th, .grid td { padding: 6px 8px; border: 1px solid #e5e7eb; text-align: left; vertical-align: top; }
+    .grid th { background: #f3f4f6; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; color: #374151; }
+    .grid tr { page-break-inside: avoid; }
+    .text { white-space: pre-wrap; word-break: break-word; }
+    .tag {
+      display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      border: 1px solid #9ca3af; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+    .sev-Low { background: #d1fae5; border-color: #059669; color: #065f46; }
+    .sev-Medium { background: #fef3c7; border-color: #d97706; color: #92400e; }
+    .sev-High { background: #ffedd5; border-color: #ea580c; color: #9a3412; }
+    .sev-Critical { background: #fee2e2; border-color: #dc2626; color: #991b1b; }
+    .late { color: #b91c1c; font-weight: 700; }
+    .muted { color: #6b7280; }
+    .footer { margin-top: 30px; padding-top: 8px; border-top: 1px solid #d1d5db; font-size: 12px; color: #6b7280; }
+    .error { background: #fee2e2; color: #991b1b; padding: 12px 14px; border-radius: 8px; }
+
+    @page { margin: 14mm; }
+    @media print {
+      body { background: #fff; }
+      .no-print { display: none !important; }
+      .sheet { max-width: none; margin: 0; padding: 0; border-radius: 0; box-shadow: none; }
+      h2 { page-break-after: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar no-print">
+    <a href="incidents.html">&larr; Back to incidents</a>
+    <button type="button" id="btn-print" disabled>Print / Save as PDF</button>
+  </div>
+
+  <main class="sheet" id="sheet">
+    <p class="muted">Loading...</p>
+  </main>
+
+  <script src="app.js"></script>
+  <script>
+    const me = requireLogin();
+    const $ = (id) => document.getElementById(id);
+
+    function eventLabel(action) {
+      if (action.indexOf('Incident created') === 0) return 'Created';
+      if (action.indexOf('Status changed') === 0) return 'Status';
+      if (action.indexOf('Assigned') === 0 || action.indexOf('Auto-assigned') === 0 || action === 'Incident unassigned') return 'Assignment';
+      if (action.indexOf('Attachment uploaded') === 0) return 'Evidence';
+      if (action.indexOf('Title changed') === 0 || action === 'Description edited') return 'Edit';
+      return 'Event';
+    }
+
+   
+    function buildEvents(inc) {
+      const events = [];
+      (inc.history || []).slice().reverse().forEach((h) => {
+        if (h.action === 'Comment added') return;
+        events.push({ time: h.timestamp, who: h.performer_name, type: eventLabel(h.action), text: h.action });
+      });
+      (inc.comments || []).forEach((c) => {
+        events.push({ time: c.created_at, who: c.author_name + ' (' + c.author_role + ')', type: 'Comment', text: c.body });
+      });
+      events.sort((a, b) => new Date(a.time) - new Date(b.time));
+      return events;
+    }
+
+    function row(label, valueHtml) {
+      return '<td class="k">' + label + '</td><td>' + valueHtml + '</td>';
+    }
+
+    function render(inc) {
+      document.title = 'CIMP Incident #' + inc.incident_id;
+
+      const sev = ['Low', 'Medium', 'High', 'Critical'].includes(inc.severity) ? inc.severity : 'Low';
+      const events = buildEvents(inc);
+      const files = inc.attachments || [];
+
+      const meta =
+        '<table class="meta">' +
+          '<tr>' + row('Incident ID', '#' + escapeHtml(inc.incident_id)) +
+                   row('Category', escapeHtml(inc.category_name)) + '</tr>' +
+          '<tr>' + row('Severity', '<span class="tag sev-' + sev + '">' + escapeHtml(inc.severity) + '</span>') +
+                   row('Status', escapeHtml(inc.status) + (inc.is_overdue ? ' <span class="late">(Overdue)</span>' : '')) + '</tr>' +
+          '<tr>' + row('Reported by', escapeHtml(inc.reporter_name)) +
+                   row('Assigned to', inc.assignee_name ? escapeHtml(inc.assignee_name) : '<span class="muted">Unassigned</span>') + '</tr>' +
+          '<tr>' + row('Created', escapeHtml(formatDate(inc.created_at))) +
+                   row('Due', inc.due_at ? escapeHtml(formatDate(inc.due_at)) : '-') + '</tr>' +
+          '<tr>' + row('Last updated', escapeHtml(formatDate(inc.updated_at))) +
+                   row('Evidence files', escapeHtml(files.length)) + '</tr>' +
+        '</table>';
+
+      const description = inc.description
+        ? '<div class="text">' + escapeHtml(inc.description) + '</div>'
+        : '<p class="muted">No description.</p>';
+
+      const fileList = files.length
+        ? '<table class="grid"><thead><tr><th>File name</th><th>Uploaded by</th></tr></thead><tbody>' +
+            files.map((f) => '<tr><td>' + escapeHtml(f.file_name) + '</td><td>' + escapeHtml(f.uploader_name) + '</td></tr>').join('') +
+          '</tbody></table>'
+        : '<p class="muted">No evidence files.</p>';
+
+      const timeline = events.length
+        ? '<table class="grid"><thead><tr><th style="width:22%">Time</th><th style="width:22%">By</th><th style="width:13%">Type</th><th>Details</th></tr></thead><tbody>' +
+            events.map((e) =>
+              '<tr><td>' + escapeHtml(formatDate(e.time)) + '</td><td>' + escapeHtml(e.who) + '</td><td>' +
+              escapeHtml(e.type) + '</td><td class="text">' + escapeHtml(e.text) + '</td></tr>').join('') +
+          '</tbody></table>'
+        : '<p class="muted">No activity yet.</p>';
+
+      $('sheet').innerHTML =
+        '<div class="brand">CIMP &middot; Incident report</div>' +
+        '<h1>#' + escapeHtml(inc.incident_id) + ' ' + escapeHtml(inc.title) + '</h1>' +
+        '<p class="sub">Cyber Incident Management Platform</p>' +
+        meta +
+        '<h2>Description</h2>' + description +
+        '<h2>Evidence files</h2>' + fileList +
+        '<h2>Timeline</h2>' + timeline +
+        '<div class="footer">Generated by ' + escapeHtml(me.full_name) + ' (' + escapeHtml(me.role) + ') on ' +
+          escapeHtml(formatDate(new Date().toISOString())) + '.</div>';
+
+      $('btn-print').disabled = false;
+    }
+
+    $('btn-print').addEventListener('click', () => window.print());
+
+    (async () => {
+      const id = Number(new URLSearchParams(window.location.search).get('id'));
+      if (!Number.isInteger(id) || id <= 0) {
+        $('sheet').innerHTML = '<div class="error">No incident was chosen. Open this page from the incident details panel.</div>';
+        return;
+      }
+      try {
+        render(await apiFetch('/incidents/' + id));
+      } catch (err) {
+        $('sheet').innerHTML = '<div class="error">' + escapeHtml(err.message) + '</div>';
+      }
+    })();
+  </script>
+</body>
+</html>
